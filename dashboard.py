@@ -13,7 +13,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-
 # ── Carregamento de dados ──────────────────────────────────────────────────────
 @st.cache_data
 def carregar_base():
@@ -22,229 +21,164 @@ def carregar_base():
     df_acao = pd.read_excel(base_path, sheet_name="acoes")
     df_fii  = pd.read_excel(base_path, sheet_name="fiis")
 
-    # criar Notional se não existir
     if "Valor Bruto" in df_acao.columns and "Notional" not in df_acao.columns:
-        df_acao["Notional"] = pd.to_numeric(df_acao["Valor Bruto"], errors="coerce")
+        df_acao = df_acao.rename(columns={"Valor Bruto": "Notional"})
 
     if "Valor Bruto" in df_fii.columns and "Notional" not in df_fii.columns:
-        df_fii["Notional"] = pd.to_numeric(df_fii["Valor Bruto"], errors="coerce")
+        df_fii = df_fii.rename(columns={"Valor Bruto": "Notional"})
 
-    # garantir numéricos
     for col in ["Quantidade", "Preço Mercado", "Preço Médio", "Notional"]:
         if col in df_acao.columns:
             df_acao[col] = pd.to_numeric(df_acao[col], errors="coerce")
 
+    for col in ["Quantidade", "Preço Mercado", "Preço Médio", "Notional"]:
         if col in df_fii.columns:
             df_fii[col] = pd.to_numeric(df_fii[col], errors="coerce")
 
     return df_acao, df_fii
 
 
-def estilizar_fig(fig):
-    fig.update_layout(
-        template="plotly_white",
-        title_x=0.02,
-        margin=dict(l=20, r=20, t=60, b=20),
-        height=420
-    )
-    fig.update_yaxes(tickprefix="R$ ", separatethousands=True)
-    return fig
-
-
-
+df_acao, df_fii = carregar_base()
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 def fmt_moeda(valor):
     try:
         return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    except:
+    except Exception:
         return "R$ 0,00"
 
-def filtros_sidebar(df, nome_aba, coluna_categoria):
-    st.sidebar.header(f"Filtros — {nome_aba}")
+
+def filtros_sidebar(df, key, col_categoria):
+    st.sidebar.divider()
+    st.sidebar.subheader(f"Filtros — {key}")
+
+    produtos = ["Todos"] + sorted(df["Produto"].dropna().astype(str).unique().tolist())
+    prod_sel = st.sidebar.selectbox(f"Produto ({key})", produtos, key=f"prod_{key}")
+
+    cats = ["Todos"] + sorted(df[col_categoria].dropna().astype(str).unique().tolist())
+    cat_sel = st.sidebar.selectbox(f"{col_categoria} ({key})", cats, key=f"cat_{key}")
+
+    if "Indústria" in df.columns:
+        industrias = ["Todos"] + sorted(df["Indústria"].dropna().astype(str).unique().tolist())
+        ind_sel = st.sidebar.selectbox(f"Indústria ({key})", industrias, key=f"ind_{key}")
+    else:
+        ind_sel = "Todos"
+
+    contas = sorted(df["Conta"].dropna().astype(str).unique().tolist())
+    contas_sel = st.sidebar.multiselect(f"Conta ({key})", contas, key=f"conta_{key}")
+
+    nomes = sorted(df["Nome"].dropna().astype(str).unique().tolist())
+    nomes_sel = st.sidebar.multiselect(f"Nome ({key})", nomes, key=f"nome_{key}")
 
     df_f = df.copy()
 
-    # =========================
-    # PRODUTO
-    # =========================
-    if "Produto" in df_f.columns:
-        produtos = sorted(df_f["Produto"].dropna().astype(str).unique())
-        sel_prod = st.sidebar.multiselect(
-            "Produto",
-            produtos
-        )
-        if sel_prod:
-            df_f = df_f[df_f["Produto"].astype(str).isin(sel_prod)]
+    if prod_sel != "Todos":
+        df_f = df_f[df_f["Produto"].astype(str) == prod_sel]
 
-    # =========================
-    # CATEGORIA (Setor / Segmento)
-    # =========================
-    if coluna_categoria in df_f.columns:
-        categorias = sorted(df_f[coluna_categoria].dropna().astype(str).unique())
-        sel_cat = st.sidebar.multiselect(
-            coluna_categoria,
-            categorias
-        )
-        if sel_cat:
-            df_f = df_f[df_f[coluna_categoria].astype(str).isin(sel_cat)]
+    if cat_sel != "Todos":
+        df_f = df_f[df_f[col_categoria].astype(str) == cat_sel]
 
-    # =========================
-    # INDÚSTRIA
-    # =========================
-    if "Indústria" in df_f.columns:
-        industrias = sorted(df_f["Indústria"].dropna().astype(str).unique())
-        sel_ind = st.sidebar.multiselect(
-            "Indústria",
-            industrias
-        )
-        if sel_ind:
-            df_f = df_f[df_f["Indústria"].astype(str).isin(sel_ind)]
+    if "Indústria" in df_f.columns and ind_sel != "Todos":
+        df_f = df_f[df_f["Indústria"].astype(str) == ind_sel]
 
-    # =========================
-    # CONTA
-    # =========================
-    if "Conta" in df_f.columns:
-        contas = sorted(df_f["Conta"].dropna().astype(str).unique())
-        sel_conta = st.sidebar.multiselect(
-            "Conta",
-            contas
-        )
-        if sel_conta:
-            df_f = df_f[df_f["Conta"].astype(str).isin(sel_conta)]
+    if contas_sel:
+        df_f = df_f[df_f["Conta"].astype(str).isin(contas_sel)]
 
-    # =========================
-    # CLIENTE
-    # =========================
-    if "Nome" in df_f.columns:
-        nomes = sorted(df_f["Nome"].dropna().astype(str).unique())
-        sel_nome = st.sidebar.multiselect(
-            "Cliente",
-            nomes
-        )
-        if sel_nome:
-            df_f = df_f[df_f["Nome"].astype(str).isin(sel_nome)]
+    if nomes_sel:
+        df_f = df_f[df_f["Nome"].astype(str).isin(nomes_sel)]
 
     return df_f
 
-CORES = px.colors.qualitative.Set2
 
+CORES = px.colors.qualitative.Set2
 
 # ── Aba Ações ──────────────────────────────────────────────────────────────────
 def aba_acoes(df):
-    df_f = filtros_sidebar(df, "Ações", "Setor").copy()
+    df_f = filtros_sidebar(df, "Ações", "Setor")
 
-    # KPIs
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Posições", len(df_f))
     c2.metric("Contas", df_f["Conta"].nunique())
-    c3.metric("Clientes", df_f["Nome"].nunique())
+    c3.metric("Pessoas", df_f["Nome"].nunique())
     c4.metric("Qtd Total", f"{df_f['Quantidade'].fillna(0).sum():,.0f}")
     c5.metric("Notional Total", fmt_moeda(df_f["Notional"].fillna(0).sum()))
 
     st.divider()
 
-    # =========================
-    # GRÁFICOS
-    # =========================
-
     col1, col2 = st.columns(2)
 
-    # TOP PRODUTOS
-    top_prod = (
+    by_prod = (
         df_f.groupby("Produto", as_index=False)["Notional"]
+        .sum()
+        .sort_values("Notional", ascending=False)
+        .head(20)
+    )
+    fig1 = px.bar(
+        by_prod,
+        x="Produto",
+        y="Notional",
+        title="Valor bruto por produto",
+        color="Produto",
+        color_discrete_sequence=CORES,
+        labels={"Notional": "R$"}
+    )
+    fig1.update_layout(showlegend=False, xaxis_tickangle=-40)
+    col1.plotly_chart(fig1, use_container_width=True)
+
+    by_setor = (
+        df_f.groupby("Setor", as_index=False)["Notional"]
         .sum()
         .sort_values("Notional", ascending=False)
         .head(15)
     )
-
-    fig1 = px.bar(
-        top_prod,
-        x="Produto",
-        y="Notional",
-        text_auto=".2s",
-        title="Top 15 ações por notional"
-    )
-    fig1 = estilizar_fig(fig1)
-    fig1.update_xaxes(tickangle=-35)
-    col1.plotly_chart(fig1, use_container_width=True)
-
-    # SETORES
-    top_setor = (
-        df_f.groupby("Setor", as_index=False)["Notional"]
-        .sum()
-        .sort_values("Notional", ascending=False)
-        .head(10)
-    )
-
     fig2 = px.bar(
-        top_setor,
+        by_setor,
         x="Setor",
         y="Notional",
-        text_auto=".2s",
-        title="Top setores por notional"
+        title="Valor bruto por setor",
+        color="Setor",
+        color_discrete_sequence=CORES,
+        labels={"Notional": "R$"}
     )
-    fig2 = estilizar_fig(fig2)
-    fig2.update_xaxes(tickangle=-30)
+    fig2.update_layout(showlegend=False, xaxis_tickangle=-40)
     col2.plotly_chart(fig2, use_container_width=True)
 
     col3, col4 = st.columns(2)
 
-    # CLIENTES
-    top_nome = (
+    by_nome = (
         df_f.groupby("Nome", as_index=False)["Notional"]
         .sum()
         .sort_values("Notional", ascending=False)
-        .head(15)
     )
-
-    fig3 = px.bar(
-        top_nome,
-        x="Nome",
-        y="Notional",
-        text_auto=".2s",
-        title="Top 15 clientes por notional"
+    fig3 = px.pie(
+        by_nome,
+        names="Nome",
+        values="Notional",
+        title="Distribuição por pessoa",
+        color_discrete_sequence=CORES,
+        hole=0.4
     )
-    fig3 = estilizar_fig(fig3)
-    fig3.update_xaxes(tickangle=-35)
     col3.plotly_chart(fig3, use_container_width=True)
 
-    # PREÇO MÉDIO vs MERCADO
-    comp_preco = (
-        df_f.groupby("Produto", as_index=False)[["Preço Mercado", "Preço Médio"]]
-        .mean()
-        .sort_values("Preço Mercado", ascending=False)
-        .head(15)
+    by_conta = (
+        df_f.groupby("Conta", as_index=False)["Notional"]
+        .sum()
+        .sort_values("Notional", ascending=False)
     )
-
-    comp_preco_melt = comp_preco.melt(
-        id_vars="Produto",
-        value_vars=["Preço Mercado", "Preço Médio"],
-        var_name="Tipo",
-        value_name="Preço"
-    )
-
+    by_conta["Conta"] = by_conta["Conta"].astype(str)
     fig4 = px.bar(
-        comp_preco_melt,
-        x="Produto",
-        y="Preço",
-        color="Tipo",
-        barmode="group",
-        text_auto=".2f",
-        title="Preço Mercado vs Preço Médio"
+        by_conta,
+        x="Conta",
+        y="Notional",
+        title="Valor bruto por conta",
+        color="Conta",
+        color_discrete_sequence=CORES,
+        labels={"Notional": "R$"}
     )
-
-    fig4.update_layout(template="plotly_white", height=420)
-    fig4.update_yaxes(tickprefix="R$ ")
-    fig4.update_xaxes(tickangle=-35)
-
+    fig4.update_layout(showlegend=False)
     col4.plotly_chart(fig4, use_container_width=True)
 
-    # =========================
-    # TABELA
-    # =========================
     st.subheader("Dados filtrados — Ações")
-
     st.dataframe(
         df_f.style.format({
             "Notional": "R$ {:,.2f}",
@@ -255,7 +189,6 @@ def aba_acoes(df):
     )
 
     csv = df_f.to_csv(index=False).encode("utf-8-sig")
-
     st.download_button(
         "⬇ Baixar CSV — Ações",
         data=csv,
@@ -265,13 +198,12 @@ def aba_acoes(df):
 
 # ── Aba FIIs ───────────────────────────────────────────────────────────────────
 def aba_fiis(df):
-    df_f = filtros_sidebar(df, "FIIs", "Segmento").copy()
+    df_f = filtros_sidebar(df, "FIIs", "Segmento")
 
-    # KPIs
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Posições", len(df_f))
     c2.metric("Contas", df_f["Conta"].nunique())
-    c3.metric("Clientes", df_f["Nome"].nunique())
+    c3.metric("Pessoas", df_f["Nome"].nunique())
     c4.metric("Qtd Total", f"{df_f['Quantidade'].fillna(0).sum():,.0f}")
     c5.metric("Notional Total", fmt_moeda(df_f["Notional"].fillna(0).sum()))
 
@@ -279,100 +211,77 @@ def aba_fiis(df):
 
     col1, col2 = st.columns(2)
 
-    # TOP FIIs
-    top_prod = (
+    by_prod = (
         df_f.groupby("Produto", as_index=False)["Notional"]
         .sum()
         .sort_values("Notional", ascending=False)
-        .head(15)
+        .head(20)
     )
-
     fig1 = px.bar(
-        top_prod,
+        by_prod,
         x="Produto",
         y="Notional",
-        text_auto=".2s",
-        title="Top 15 FIIs por notional"
+        title="Notional por produto",
+        color="Produto",
+        color_discrete_sequence=CORES,
+        labels={"Notional": "R$"}
     )
-    fig1 = estilizar_fig(fig1)
-    fig1.update_xaxes(tickangle=-35)
+    fig1.update_layout(showlegend=False, xaxis_tickangle=-40)
     col1.plotly_chart(fig1, use_container_width=True)
 
-    # SEGMENTO
-    top_segmento = (
+    by_seg = (
         df_f.groupby("Segmento", as_index=False)["Notional"]
         .sum()
         .sort_values("Notional", ascending=False)
     )
-
     fig2 = px.bar(
-        top_segmento,
+        by_seg,
         x="Segmento",
         y="Notional",
-        text_auto=".2s",
-        title="Segmentos por notional"
+        title="Notional por segmento",
+        color="Segmento",
+        color_discrete_sequence=CORES,
+        labels={"Notional": "R$"}
     )
-    fig2 = estilizar_fig(fig2)
-    fig2.update_xaxes(tickangle=-30)
+    fig2.update_layout(showlegend=False, xaxis_tickangle=-40)
     col2.plotly_chart(fig2, use_container_width=True)
 
     col3, col4 = st.columns(2)
 
-    # CLIENTES
-    top_nome = (
+    by_nome = (
         df_f.groupby("Nome", as_index=False)["Notional"]
         .sum()
         .sort_values("Notional", ascending=False)
-        .head(15)
     )
-
-    fig3 = px.bar(
-        top_nome,
-        x="Nome",
-        y="Notional",
-        text_auto=".2s",
-        title="Top 15 clientes por notional"
+    fig3 = px.pie(
+        by_nome,
+        names="Nome",
+        values="Notional",
+        title="Distribuição por pessoa",
+        color_discrete_sequence=CORES,
+        hole=0.4
     )
-    fig3 = estilizar_fig(fig3)
-    fig3.update_xaxes(tickangle=-35)
     col3.plotly_chart(fig3, use_container_width=True)
 
-    # PREÇO MÉDIO vs MERCADO
-    comp_preco = (
-        df_f.groupby("Produto", as_index=False)[["Preço Mercado", "Preço Médio"]]
-        .mean()
-        .sort_values("Preço Mercado", ascending=False)
-        .head(15)
+    by_conta = (
+        df_f.groupby("Conta", as_index=False)["Notional"]
+        .sum()
+        .sort_values("Notional", ascending=False)
     )
-
-    comp_preco_melt = comp_preco.melt(
-        id_vars="Produto",
-        value_vars=["Preço Mercado", "Preço Médio"],
-        var_name="Tipo",
-        value_name="Preço"
-    )
-
+    by_conta["Conta"] = by_conta["Conta"].astype(str)
     fig4 = px.bar(
-        comp_preco_melt,
-        x="Produto",
-        y="Preço",
-        color="Tipo",
-        barmode="group",
-        text_auto=".2f",
-        title="Preço Mercado vs Preço Médio"
+        by_conta,
+        x="Conta",
+        y="Notional",
+        title="Notional por conta",
+        color="Conta",
+        color_discrete_sequence=CORES,
+        labels={"Notional": "R$"}
     )
-
-    fig4.update_layout(template="plotly_white", height=420)
-    fig4.update_yaxes(tickprefix="R$ ")
-    fig4.update_xaxes(tickangle=-35)
-
+    fig4.update_layout(showlegend=False)
     col4.plotly_chart(fig4, use_container_width=True)
 
-    # =========================
-    # TABELA
-    # =========================
     st.subheader("Dados filtrados — FIIs")
-
     st.dataframe(
         df_f.style.format({
             "Notional": "R$ {:,.2f}",
@@ -383,7 +292,6 @@ def aba_fiis(df):
     )
 
     csv = df_f.to_csv(index=False).encode("utf-8-sig")
-
     st.download_button(
         "⬇ Baixar CSV — FIIs",
         data=csv,
@@ -391,18 +299,14 @@ def aba_fiis(df):
         mime="text/csv"
     )
 
+# ── App principal ──────────────────────────────────────────────────────────────
+st.title("Dashboard de Ações e FIIs")
 
-# =========================
-# MAIN
-# =========================
+aba1, aba2 = st.tabs(["📈 Ações", "🏢 FIIs"])
 
-df_acao, df_fii = carregar_base()
-
-tab1, tab2 = st.tabs(["📈 Ações", "🏢 FIIs"])
-
-with tab1:
+with aba1:
     aba_acoes(df_acao)
 
-with tab2:
+with aba2:
     aba_fiis(df_fii)
 
